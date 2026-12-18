@@ -73,6 +73,7 @@ export function ChatWorkspace({ user, onLogout }: ChatWorkspaceProps) {
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [sending, setSending] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
@@ -88,6 +89,7 @@ export function ChatWorkspace({ user, onLogout }: ChatWorkspaceProps) {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const selectedConversationRef = useRef<string | null>(null);
   const forceScrollToBottomRef = useRef(false);
+  const isNearBottomRef = useRef(true);
   const skipInitialMessageLoadRef = useRef<string | null>(null);
 
   const selectedConversation = conversations.find((item) => item.id === selectedConversationId) ?? null;
@@ -169,9 +171,10 @@ export function ChatWorkspace({ user, onLogout }: ChatWorkspaceProps) {
   useEffect(() => {
     const viewport = messagesViewportRef.current;
     if (!viewport) return;
-    const closeToBottom = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 180;
-    if (forceScrollToBottomRef.current || closeToBottom) {
+    if (forceScrollToBottomRef.current || isNearBottomRef.current) {
       forceScrollToBottomRef.current = false;
+      isNearBottomRef.current = true;
+      setShowScrollToBottom(false);
       messageEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     }
   }, [messages]);
@@ -289,6 +292,7 @@ export function ChatWorkspace({ user, onLogout }: ChatWorkspaceProps) {
         optimistic: true,
       };
       setMessages((current) => [...current, optimisticMessage]);
+      forceScrollToBottomRef.current = true;
       setLastActivity("Preparing your response");
 
       await streamGeneration({
@@ -518,21 +522,20 @@ export function ChatWorkspace({ user, onLogout }: ChatWorkspaceProps) {
             <button type="button" className="icon-button mobile-menu-button" aria-label="Open navigation" onClick={() => setMobileSidebarOpen(true)}><Icon name="menu"/></button>
             <div className="topbar-context"><span className="topbar-label">WORKSPACE</span><span className="topbar-separator">/</span><span className="topbar-title">{selectedConversation?.title ?? "New conversation"}</span></div>
           </div>
-          <div className="chat-topbar__right">
-            <label className="model-select-wrap">
-              <span className="model-select-caption">MODEL</span>
-              <select aria-label="Select model" value={selectedModelId} onChange={(event) => setSelectedModelId(event.target.value)} disabled={sending || models.length === 0}>
-                {models.length === 0 && <option value="">No models configured</option>}
-                {models.map((model) => <option key={model.id} value={model.id}>{model.provider_name} · {model.name}</option>)}
-              </select>
-              <span className="select-chevron"><Icon name="chevron" size={13}/></span>
-            </label>
-          </div>
         </header>
 
         {error && <div className="workspace-alert" role="alert"><span>{error}</span><button type="button" aria-label="Dismiss" onClick={() => setError(null)}><Icon name="x" size={15}/></button></div>}
 
-        <div className={`messages-viewport ${messages.length === 0 ? "messages-viewport--empty" : ""}`} ref={messagesViewportRef}>
+        <div
+          className={`messages-viewport ${messages.length === 0 ? "messages-viewport--empty" : ""}`}
+          ref={messagesViewportRef}
+          onScroll={(event) => {
+            const viewport = event.currentTarget;
+            const isNearBottom = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 180;
+            isNearBottomRef.current = isNearBottom;
+            setShowScrollToBottom(messages.length > 0 && !isNearBottom);
+          }}
+        >
           {messageCursor && <button className="load-older-button" type="button" disabled={loadingOlder} onClick={() => void loadOlderMessages()}>{loadingOlder ? "Loading history…" : "Load older messages"}</button>}
           {loadingMessages && <div className="message-loading"><i/><i/><i/></div>}
           {!loadingMessages && messages.length === 0 && (
@@ -582,6 +585,21 @@ export function ChatWorkspace({ user, onLogout }: ChatWorkspaceProps) {
         </div>
 
         <div className="composer-area">
+          {showScrollToBottom && (
+            <button
+              type="button"
+              className="scroll-bottom-button"
+              aria-label="Scroll to latest message"
+              onClick={() => {
+                isNearBottomRef.current = true;
+                setShowScrollToBottom(false);
+                messageEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+              }}
+            >
+              <Icon name="chevron" size={14}/>
+              <span>Latest message</span>
+            </button>
+          )}
           <form className="composer" onSubmit={submitComposer}>
             <textarea
               ref={composerRef}
@@ -596,13 +614,23 @@ export function ChatWorkspace({ user, onLogout }: ChatWorkspaceProps) {
             />
             <div className="composer-footer">
               <div className="composer-hints"><span><kbd>Enter</kbd> to send</span><span><kbd>Shift + Enter</kbd> for a new line</span></div>
-              {sending ? (
-                <button type="button" className="send-button send-button--stop" onClick={() => void stopGeneration()} disabled={cancelling} aria-label="Stop generation">
-                  {cancelling ? <span className="spinner spinner--small"/> : <Icon name="stop" size={17}/>}<span>{cancelling ? "Stopping" : "Stop"}</span>
-                </button>
-              ) : (
-                <button type="submit" className="send-button" disabled={!composer.trim() || !selectedModel} aria-label="Send message"><Icon name="send" size={17}/></button>
-              )}
+              <div className="composer-controls">
+                <label className="model-select-wrap model-select-wrap--composer">
+                  <span className="model-select-caption">MODEL</span>
+                  <select aria-label="Select model" value={selectedModelId} onChange={(event) => setSelectedModelId(event.target.value)} disabled={sending || models.length === 0}>
+                    {models.length === 0 && <option value="">No models configured</option>}
+                    {models.map((model) => <option key={model.id} value={model.id}>{model.provider_name} · {model.name}</option>)}
+                  </select>
+                  <span className="select-chevron"><Icon name="chevron" size={13}/></span>
+                </label>
+                {sending ? (
+                  <button type="button" className="send-button send-button--stop" onClick={() => void stopGeneration()} disabled={cancelling} aria-label="Stop generation">
+                    {cancelling ? <span className="spinner spinner--small"/> : <Icon name="stop" size={17}/>}<span>{cancelling ? "Stopping" : "Stop"}</span>
+                  </button>
+                ) : (
+                  <button type="submit" className="send-button" disabled={!composer.trim() || !selectedModel} aria-label="Send message"><Icon name="send" size={17}/></button>
+                )}
+              </div>
             </div>
           </form>
           <p className="composer-disclaimer">AI can make mistakes. Review important information before relying on it.</p>

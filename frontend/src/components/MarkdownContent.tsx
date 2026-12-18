@@ -67,18 +67,40 @@ export function MarkdownContent({ content }: { content: string }) {
 
   while (index < lines.length) {
     const line = lines[index];
-    const fence = line.match(/^```([^`]*)$/);
+    const fence = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (fence) {
       flushParagraph();
-      const language = fence[1].trim();
+      const delimiter = fence[1];
+      const language = fence[2].trim().split(/\s+/, 1)[0] ?? "";
       const codeLines: string[] = [];
       index += 1;
-      while (index < lines.length && !/^```\s*$/.test(lines[index])) {
+      while (index < lines.length) {
+        const closingFence = lines[index].match(/^ {0,3}(`+|~+)\s*$/);
+        if (closingFence && closingFence[1][0] === delimiter[0] && closingFence[1].length >= delimiter.length) break;
         codeLines.push(lines[index]);
         index += 1;
       }
       blocks.push(<CodeBlock key={`code-${index}`} language={language} code={codeLines.join("\n")}/>);
       index += 1;
+      continue;
+    }
+    if (/^(?: {4}|\t)/.test(line)) {
+      flushParagraph();
+      const codeLines: string[] = [];
+      while (index < lines.length) {
+        if (/^(?: {4}|\t)/.test(lines[index])) {
+          codeLines.push(lines[index].replace(/^(?: {4}|\t)/, ""));
+          index += 1;
+          continue;
+        }
+        if (lines[index].trim() === "" && index + 1 < lines.length && /^(?: {4}|\t)/.test(lines[index + 1])) {
+          codeLines.push("");
+          index += 1;
+          continue;
+        }
+        break;
+      }
+      blocks.push(<CodeBlock key={`code-${index}`} language="" code={codeLines.join("\n")}/>);
       continue;
     }
     const heading = line.match(/^(#{1,3})\s+(.+)$/);
